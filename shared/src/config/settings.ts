@@ -88,6 +88,14 @@ export const SETTINGS = {
     choices: onOff,
     inverted: true,
   }),
+  "keyboard.vim": setting({
+    group: "general",
+    label: "Vim keyboard navigation",
+    hint: "Navigate pages, links, and tabs with Vim-style keys.",
+    schema: z.enum(["on", "off"]),
+    default: "off",
+    choices: onOff,
+  }),
   "window.transparent": setting({
     group: "general",
     label: "Transparent website backgrounds",

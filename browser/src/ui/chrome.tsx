@@ -11,6 +11,7 @@ import { NewTabCard, PaletteCard, UrlCard } from "./modals";
 import { DownloadHud, FindBar, Toast, ZoomHud } from "./overlays";
 import { PermissionPrompt } from "./permission-prompt";
 import { SettingsCard } from "./settings";
+import { VimHelpDialog } from "./vim-help";
 import {
   RecordBar,
   RecordCornerButton,
@@ -38,6 +39,7 @@ import type {
   TabActions,
   TabRow,
   TabView,
+  VimHelpView,
 } from "./types";
 
 export function Chrome({
@@ -57,6 +59,7 @@ export function Chrome({
   permissionPrompt,
   settings,
   clearData,
+  vimHelp,
   dividerEngaged,
   record,
   recordSurface,
@@ -84,6 +87,7 @@ export function Chrome({
   permissionPrompt: PermissionPromptView | null;
   settings: SettingsView | null;
   clearData: ClearDataView | null;
+  vimHelp: VimHelpView | null;
   dividerEngaged: boolean;
   record: RecordView | null;
   recordSurface: Surface | null;
@@ -207,6 +211,14 @@ export function Chrome({
         <SettingsCard view={settings} actions={actions.settings} layout={layout} theme={theme} />
       )}
       {clearData && <ClearDataDialog view={clearData} actions={actions} layout={layout} theme={theme} />}
+      {vimHelp && (
+        <VimHelpDialog
+          view={vimHelp}
+          layout={layout}
+          theme={theme}
+          onClose={actions.vimHelpClose}
+        />
+      )}
     </Box>
   );
 }
@@ -544,7 +556,7 @@ function BrowserTabContents({
       {tabs.map((tab) => (
         <WebView
           key={tab.id}
-          ref={tab.ref}
+          ref={tab.mountRef}
           src={tab.url}
           hidden={!tab.active || coveredByReview || tab.hidden}
           autoFocus={tab.active}

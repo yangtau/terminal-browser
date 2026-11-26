@@ -179,10 +179,7 @@ export class PageInput {
     const keyCode = electronKey(event.key);
     if (event.kind === "release") {
       if (!keyCode || !this.sentKeys.delete(event.key)) return;
-      const modifiers = this.modifiers(event.mods);
-      if (event.key.startsWith("left")) modifiers.push("left");
-      if (event.key.startsWith("right")) modifiers.push("right");
-      this.send({ type: "keyUp", keyCode, modifiers });
+      this.send({ type: "keyUp", keyCode, modifiers: this.keyModifiers(event) });
       return;
     }
     this.syncFocus();
@@ -190,9 +187,7 @@ export class PageInput {
       if (event.text) void this.dispatchText(event.text).catch(() => { });
       return;
     }
-    const modifiers = this.modifiers(event.mods);
-    if (event.key.startsWith("left")) modifiers.push("left");
-    if (event.key.startsWith("right")) modifiers.push("right");
+    const modifiers = this.keyModifiers(event);
     if (event.kind === "repeat") modifiers.push("isautorepeat");
     this.sentKeys.add(event.key);
     this.send({ type: "rawKeyDown", keyCode, modifiers });
@@ -336,6 +331,14 @@ export class PageInput {
       : 1;
     this.click = { button, at: now, x, y, count };
     return count;
+  }
+
+  private keyModifiers(event: EngineKeyEvent) {
+    const mods = /^[A-Z]$/.test(event.key) ? { ...event.mods, shift: true } : event.mods;
+    const modifiers = this.modifiers(mods);
+    if (event.key.startsWith("left")) modifiers.push("left");
+    if (event.key.startsWith("right")) modifiers.push("right");
+    return modifiers;
   }
 
   private modifiers(mods: { shift: boolean; alt: boolean; ctrl: boolean; super: boolean }) {

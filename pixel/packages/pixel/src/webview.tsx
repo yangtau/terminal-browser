@@ -87,6 +87,7 @@ export interface WebViewProps {
 export interface WebViewHandle {
   readonly webContents: Electron.WebContents;
   readonly state: WebViewState;
+  readonly pageFocused: boolean;
   onChange(listener: (state: WebViewState) => void): () => void;
   loadURL(url: string): void;
   focus(): void;
@@ -490,6 +491,10 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
         },
         get state() {
           return stateRef.current;
+        },
+        get pageFocused() {
+          const current = hostRef.current;
+          return !!current && !current.popup && !(current.devtoolsFocused && current.devtools);
         },
         onChange: (listener) => {
           changeListeners.current.add(listener);

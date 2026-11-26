@@ -75,6 +75,11 @@ export interface ClearDataView {
   clearing: boolean;
 }
 
+export interface VimHelpView {
+  seq: number;
+  step: number;
+}
+
 export interface PageMenuView {
   x: number;
   y: number;
@@ -180,6 +185,7 @@ export interface ChromeActions {
   clearDataToggle(kind: BrowsingDataKind): void;
   clearDataConfirm(): void;
   clearDataCancel(): void;
+  vimHelpClose(): void;
   settings: SettingsActions;
   profileStop(): void;
   record: RecordActions;
@@ -208,6 +214,7 @@ export interface TabView {
   id: number;
   url: string;
   ref: RefObject<WebViewHandle>;
+  mountRef: (handle: WebViewHandle | null) => void;
   active: boolean;
   hidden: boolean;
   partition: string | null;
