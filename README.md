@@ -21,6 +21,12 @@ curl -fsSL https://terminal-browser.sh/install | bash
 brew install terminal-browser
 ```
 
+### Nix (macOS on Apple silicon & Linux):
+```
+nix profile add github:yangtau/terminal-browser
+```
+> Prebuilt from the `tau.cachix.org` cache, which the flake offers as a substituter
+
 ### Windows
 To install on Windows you must be using WSL. Terminals with kitty graphics support are also very limited on Windows, the following are terminals I have tested that terminal-browser will work on inside Windows:
 - https://noctty.com/

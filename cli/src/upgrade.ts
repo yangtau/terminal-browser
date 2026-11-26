@@ -38,6 +38,10 @@ export async function upgradeCommand(): Promise<number> {
   if (!current) {
     throw new Error("Could not perform upgrade: please file an issue https://github.com/zenbu-labs/terminal-browser/issues");
   }
+  if (installedChannel() === "nix") {
+    process.stdout.write("This install is managed by Nix, update the flake input it was installed from.\n");
+    return 0;
+  }
   const latest = await fetchLatestRelease(installedChannel());
   if (latest.version === current) {
     process.stdout.write(`already up to date (${current})\n`);

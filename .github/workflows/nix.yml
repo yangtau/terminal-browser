@@ -1,0 +1,54 @@
+# Builds terminal-browser with Nix on every system the flake supports and
+# pushes what it built to the Cachix cache that flake.nix names, so that
+# installing the flake fetches terminal-browser instead of building it.
+# Pushing needs the repository secret CACHIX_AUTH_TOKEN; without it the build
+# only reads the cache. Only main and the tags push; other branches only read.
+# The cache is a shortcut, never a reason to fail: a cache that does not answer
+# is built around (fallback), and a push that fails leaves the build green.
+name: Nix
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-24.04
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+          - system: aarch64-darwin
+            runner: macos-15
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            fallback = true
+            connect-timeout = 10
+            download-attempts = 3
+      - uses: cachix/cachix-action@v16
+        # Also its post step, which pushes.
+        continue-on-error: true
+        with:
+          name: tau
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
+      - name: Build
+        run: nix build --print-build-logs .#packages.${{ matrix.system }}.terminal-browser
+      - name: Run
+        run: ./result/bin/terminal-browser --version
