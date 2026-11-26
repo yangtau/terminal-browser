@@ -66,6 +66,7 @@ import type {
   ImportView,
   NewTabResult,
   NewTabView,
+  VimHelpView,
 } from "../ui/types";
 import { displayUrl, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
@@ -89,6 +90,8 @@ import { fetchSuggestions } from "./suggest";
 import { historyMatch, recentKey, recentUrlsAt } from "./recent-urls";
 import type { RecentMatch, RecentUrls } from "./recent-urls";
 import { TabManager } from "./tabs";
+import { VimController, vimKey } from "../vim/controller";
+import { ensureVimPreload, VimPage } from "../vim/page";
 import { loadSession, newResumeId, removeSession, saveSession } from "./resume";
 import type { SavedSession } from "./resume";
 
@@ -310,6 +313,7 @@ class Session {
 
   private clearData: ClearDataState | null = null;
   private browserImport: BrowserImportState | null = null;
+  private vimHelp: VimHelpView | null = null;
   private findOpen = false;
   private urlEditOpen = false;
   private palette: { query: string; index: number } | null = null;
@@ -343,6 +347,10 @@ class Session {
   private records = new Map<number, RecordSession>();
   private grabs = new Map<number, Grab>();
   private copyWatchers = new Map<number, CopyOnSelect>();
+  private vimPages = new Map<number, VimPage>();
+  private readonly vim: VimController;
+  private lastFindQuery = "";
+  private findActiveTabId: number | null = null;
   private readonly copyOnSelect: boolean;
   private readonly agentPanes: AgentPaneFinder;
   private shownRecord: RecordSession | null = null;
@@ -378,10 +386,12 @@ class Session {
     this.fallbackState = { ...initialWebViewState(""), loading: false };
     this.copyOnSelect = ctx.env.TERMINAL_BROWSER_COPY_ON_SELECT === "1";
     this.browserPreload = reactGrabPreloadPath(this.copyOnSelect);
+    ensureVimPreload(browsingSession(this.partition));
     this.tabs = new TabManager(
       {
         onActivated: () => {
           this.pageMenu = null;
+          this.vim.reset();
           if (this.tabs.active && this.dialogs.has(this.tabs.active.id)) this.blurToOverlay();
           if (!this.overlayOpen()) this.setCaptureKeys(this.pageKeyCapture());
           this.reconcileRecord();
@@ -389,6 +399,7 @@ class Session {
           this.render();
           this.registry?.update();
         },
+        onTabMounted: (tab, handle) => this.attachVimPage(tab.id, handle),
         onPageMenu: (params) => this.openPageMenu(params),
         onTabOpened: (opener, url) => this.records.get(opener.id)?.linkOpened(url),
         tabSwitchAllowed: () => !this.activeRecord()?.reviewing,
@@ -410,8 +421,17 @@ class Session {
             watcher.dispose();
             this.copyWatchers.delete(id);
           }
+          for (const [id, page] of [...this.vimPages]) {
+            if (this.tabs.has(id)) continue;
+            page.dispose();
+            this.vimPages.delete(id);
+          }
+          if (this.findActiveTabId !== null && !this.tabs.has(this.findActiveTabId)) {
+            this.findActiveTabId = null;
+          }
         },
-        onActiveState: (state) => {
+        onActiveState: (state, urlChanged) => {
+          if (urlChanged) this.vim.reset();
           this.ensureCopyWatcher();
           const zoomed = Math.abs(state.zoom - this.lastZoom) > 0.001;
           if (zoomed && this.pageMenu?.kind !== "toolbar") this.showZoomHud(state.zoom);
@@ -425,6 +445,46 @@ class Session {
       },
       this.defaultUrl,
     );
+    const self = this;
+    this.vim = new VimController({
+      get enabled() {
+        return self.settings.get("keyboard.vim") === "on";
+      },
+      get tabSwitchAllowed() {
+        return !self.activeRecord()?.reviewing;
+      },
+      get hasActiveFind() {
+        return self.findActiveTabId !== null && self.findActiveTabId === self.tabs.active?.id;
+      },
+      get activeUrl() {
+        const tab = self.tabs.active;
+        return tab ? tab.state.url || tab.url : null;
+      },
+      get page() {
+        const tab = self.tabs.active;
+        return tab ? self.vimPages.get(tab.id) ?? null : null;
+      },
+      runCommand: (id) => self.runCommand(id),
+      activateAdjacentTab: (step) => self.tabs.activateAdjacent(step),
+      activateEdgeTab: (edge) => self.tabs.activateEdge(edge),
+      activatePreviousTab: () => self.tabs.activatePrevious(),
+      duplicateTab: () => {
+        self.tabs.duplicateActive();
+      },
+      openTab: (url, activate) => {
+        self.tabs.create(url, activate);
+      },
+      navigate: (url) => {
+        self.tabs.activeHandle?.loadURL(url);
+      },
+      repeatFind: (forward) => self.repeatFind(forward),
+      clearFind: () => self.clearActiveFind(),
+      copyText: (text, toastMessage) => self.copyWithToast(text, toastMessage),
+      readClipboard: () => clipboard.readText(),
+      resolveClipboardUrl: (text) => self.resolveInput(text),
+      toggleHelp: () => self.toggleVimHelp(),
+      toast: (text) => self.showToast(text, "done"),
+    });
   }
 
   private lastZoom = 1;
@@ -606,6 +666,8 @@ class Session {
     this.shuttingDown = true;
     for (const record of this.records.values()) record.dispose();
     this.records.clear();
+    for (const page of this.vimPages.values()) page.dispose();
+    this.vimPages.clear();
     this.shownRecord = null;
     this.registry?.dispose();
     this.registry = null;
@@ -628,6 +690,7 @@ class Session {
       id: tab.id,
       url: tab.url,
       ref: tab.ref,
+      mountRef: tab.mountRef,
       active: tab.id === active?.id,
       partition: this.partition,
       proxy: this.socksPort ? `socks5://127.0.0.1:${this.socksPort}` : null,
@@ -750,6 +813,7 @@ class Session {
               : null
           }
           browserImport={this.importView()}
+          vimHelp={this.vimHelp}
           dividerEngaged={this.dividerHover || this.dividerDragging}
           record={this.activeRecord()?.view() ?? null}
           recordSurface={this.activeRecord()?.surface ?? null}
@@ -815,12 +879,21 @@ class Session {
     importConfirm: () => void this.confirmImport(),
     importCancel: () => this.closeImport(),
     importOpenPrivacySettings: () => void shell.openExternal(FULL_DISK_ACCESS_SETTINGS),
+    vimHelpClose: () => this.closeVimHelp(),
     urlEditCancel: () => this.closeUrlEdit(),
     urlSubmit: (text) => {
       this.closeUrlEdit();
       if (text.trim()) this.tabs.activeHandle?.loadURL(this.resolveInput(text));
     },
-    findChange: (text) => this.tabs.activeHandle?.find(text),
+    findChange: (text) => {
+      if (text) {
+        this.lastFindQuery = text;
+        this.findActiveTabId = this.tabs.active?.id ?? null;
+      } else {
+        this.findActiveTabId = null;
+      }
+      this.tabs.activeHandle?.find(text);
+    },
     findNext: (forward) => this.tabs.activeHandle?.findNext(forward),
     findClose: () => this.closeFind(),
     paletteQuery: (text) => {
@@ -892,7 +965,7 @@ class Session {
   };
 
   private openSettings() {
-    if (this.palette || this.newTab || this.urlEditOpen || this.clearData || this.browserImport) return;
+    if (this.palette || this.newTab || this.urlEditOpen || this.clearData || this.browserImport || this.vimHelp) return;
     this.closePageMenu();
     this.settings.open();
   }
@@ -1054,6 +1127,32 @@ class Session {
       else if (event.key === "enter") void this.confirmImport();
       return true;
     }
+    if (this.vimHelp) {
+      const key = vimKey(event);
+      if (event.key === "escape" || key === "?") {
+        this.closeVimHelp();
+        return true;
+      }
+      const step =
+        key === "j" || event.key === "down"
+          ? 1
+          : key === "k" || event.key === "up"
+            ? -1
+            : key === "d" || event.key === "pagedown" || event.key === " " || event.key === "space"
+              ? 5
+              : key === "u" || event.key === "pageup"
+                ? -5
+                : key === "G" || event.key === "end"
+                  ? 500
+                  : key === "g" || event.key === "home"
+                    ? -500
+                    : 0;
+      if (step !== 0) {
+        this.vimHelp = { seq: this.vimHelp.seq + 1, step };
+        this.render();
+      }
+      return true;
+    }
     if (this.palette) {
       const step = listStep(event);
       if (event.key === "escape" || command === "palette") {
@@ -1135,6 +1234,10 @@ class Session {
       this.runCommand(command);
       return true;
     }
+    if (this.findOpen) return false;
+    if (!this.activeGrab()?.active && (handle?.pageFocused ?? true) && this.vim.handleKey(event)) {
+      return true;
+    }
     return false;
   }
 
@@ -1167,10 +1270,10 @@ class Session {
         return;
       }
       case "tab.next":
-        this.activateAdjacentTab(1);
+        this.tabs.activateAdjacent(1);
         return;
       case "tab.previous":
-        this.activateAdjacentTab(-1);
+        this.tabs.activateAdjacent(-1);
         return;
       case "url.edit":
         this.openUrlEdit();
@@ -1354,6 +1457,10 @@ class Session {
   }
 
   private applyRenderSettings() {
+    if (this.settings.get("keyboard.vim") === "off") {
+      this.closeVimHelp();
+      this.vim.reset();
+    }
     const root = this.root;
     if (!root) return;
     const render = {
@@ -1373,6 +1480,7 @@ class Session {
   }
 
   private blurToOverlay() {
+    this.vim.reset();
     this.tabs.activeHandle?.blur();
   }
 
@@ -1497,6 +1605,25 @@ class Session {
     this.render();
   }
 
+  private toggleVimHelp() {
+    if (this.vimHelp) {
+      this.closeVimHelp();
+      return;
+    }
+    if (this.modalOpen()) return;
+    this.closePageMenu();
+    this.vimHelp = { seq: 0, step: 0 };
+    this.enterOverlay([]);
+    this.render();
+  }
+
+  private closeVimHelp() {
+    if (!this.vimHelp) return;
+    this.vimHelp = null;
+    this.leaveOverlay();
+    this.render();
+  }
+
   private async confirmClearData() {
     const dialog = this.clearData;
     if (!dialog || dialog.clearing || dialog.checked.size === 0) return;
@@ -1525,7 +1652,7 @@ class Session {
 
   private modalOpen(): boolean {
     return Boolean(
-      this.palette || this.newTab || this.urlEditOpen || this.settings.isOpen || this.clearData || this.browserImport,
+      this.palette || this.newTab || this.urlEditOpen || this.settings.isOpen || this.clearData || this.browserImport || this.vimHelp,
     );
   }
 
@@ -1799,16 +1926,37 @@ class Session {
     return tab ? this.grabs.get(tab.id) ?? null : null;
   }
 
+  private copyWithToast(text: string, message: string) {
+    this.root?.setClipboard(text);
+    this.showToast(message, "done");
+  }
+
+  private attachVimPage(tabId: number, handle: WebViewHandle | null) {
+    this.vimPages.get(tabId)?.dispose();
+    this.vimPages.delete(tabId);
+    if (!handle) return;
+    this.vimPages.set(
+      tabId,
+      new VimPage(handle.webContents, {
+        openBackgroundTab: (url) => {
+          if (!this.activeRecord()?.reviewing) {
+            this.tabs.create(url, false);
+            this.showToast("Opened in background tab", "done");
+          }
+        },
+        copy: (text) => this.copyWithToast(text, "Copied link URL"),
+        toast: (text) => this.showToast(text, "done"),
+      }),
+    );
+  }
+
   private ensureCopyWatcher(): void {
     if (!this.copyOnSelect) return;
     const tab = this.tabs.active;
     const handle = tab?.ref.current;
     if (!tab || !handle || this.copyWatchers.has(tab.id)) return;
     const watcher = new CopyOnSelect(handle, {
-      copied: (text) => {
-        this.root?.setClipboard(text);
-        this.showToast("Copied to clipboard", "done");
-      },
+      copied: (text) => this.copyWithToast(text, "Copied to clipboard"),
     });
     this.copyWatchers.set(tab.id, watcher);
     void watcher.enable();
@@ -2110,10 +2258,29 @@ class Session {
   private closeFind() {
     if (!this.findOpen) return;
     this.findOpen = false;
+    this.findActiveTabId = null;
     this.tabs.activeHandle?.stopFind();
     this.setCaptureKeys(this.pageKeyCapture());
     this.refocusPage();
     this.render();
+  }
+
+  private repeatFind(forward: boolean) {
+    const tab = this.tabs.active;
+    const handle = tab?.ref.current;
+    if (!tab || !handle || !this.lastFindQuery) return;
+    if (this.findActiveTabId === tab.id) {
+      handle.findNext(forward);
+      return;
+    }
+    this.findActiveTabId = tab.id;
+    handle.find(this.lastFindQuery);
+    if (!forward) handle.findNext(false);
+  }
+
+  private clearActiveFind() {
+    this.findActiveTabId = null;
+    this.tabs.activeHandle?.stopFind();
   }
 
   private openPalette() {
@@ -2152,6 +2319,9 @@ class Session {
       command("record.toggle"),
       command("grab.toggle"),
       command("devtools.toggle"),
+      ...(this.settings.get("keyboard.vim") === "on"
+        ? [{ id: "vim-help", label: "Vim keyboard shortcuts", shortcut: "?", run: () => this.toggleVimHelp() }]
+        : []),
       command("toolbar.toggle"),
       command("tab.duplicate"),
       command("tab.copyLink"),
@@ -2207,14 +2377,6 @@ class Session {
         : []),
       command("settings.open"),
     ];
-  }
-
-  private activateAdjacentTab(step: 1 | -1) {
-    const tabs = this.tabs.all();
-    const active = this.tabs.active;
-    if (!active || tabs.length < 2) return;
-    const at = tabs.findIndex((tab) => tab.id === active.id);
-    this.tabs.activate(tabs[(at + step + tabs.length) % tabs.length]!.id);
   }
 
   private requestDevReload(socketPath: string) {

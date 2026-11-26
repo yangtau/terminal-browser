@@ -10,6 +10,7 @@ export interface Tab {
   readonly id: number;
   readonly url: string;
   readonly ref: RefObject<WebViewHandle | null>;
+  readonly mountRef: (handle: WebViewHandle | null) => void;
   readonly transparent: boolean;
   state: WebViewState;
   customTitle: string | null;
@@ -31,6 +32,7 @@ export interface TabTarget {
 export interface TabHost {
   onActivated(): void;
   onActiveState(state: WebViewState, urlChanged: boolean): void;
+  onTabMounted?(tab: Tab, handle: WebViewHandle | null): void;
   onPageMenu(params: Electron.ContextMenuParams): void;
   onTabsChanged(): void;
   onTabOpened(opener: Tab, url: string): void;
@@ -46,6 +48,7 @@ const AGENT_CONTROL_SWEEP_MS = 500;
 export class TabManager {
   private tabs: Tab[] = [];
   private activeId = 0;
+  private lastActiveId = 0;
   private seq = 1;
   private agentSweep: ReturnType<typeof setInterval> | null = null;
 
@@ -76,10 +79,16 @@ export class TabManager {
 
   create(url: string, activate = true, after?: Tab): Tab {
     const first = this.seq === 1;
+    const id = this.seq++;
+    const ref = createRef<WebViewHandle>();
     const tab: Tab = {
-      id: this.seq++,
+      id,
       url,
-      ref: createRef<WebViewHandle>(),
+      ref,
+      mountRef: (handle) => {
+        ref.current = handle;
+        this.host.onTabMounted?.(tab, handle);
+      },
       // we apply transparency on the tab only if the webview was created with the initial url being a ".md", and
       // intentionally don't detect if a new .md tab was loaded because it would force us to destroy the webview and
       // recreate it to apply transparency. The most clever implementation simply rebuilds browser state when this
@@ -175,18 +184,48 @@ export class TabManager {
     }
   }
 
-  activate(id: number) {
+  activate(id: number): boolean {
     const tab = this.get(id);
-    if (!tab || (id !== this.activeId && !this.host.tabSwitchAllowed())) return;
+    if (!tab || (id !== this.activeId && !this.host.tabSwitchAllowed())) return false;
+    if (id !== this.activeId) {
+      if (this.has(this.activeId)) this.lastActiveId = this.activeId;
+      else if (this.lastActiveId === id) this.lastActiveId = 0;
+    }
     this.activeId = id;
     tab.ref.current?.focus();
     this.host.onActivated();
     this.host.requestRender();
+    return true;
+  }
+
+  activateAdjacent(step: number): boolean {
+    const active = this.active;
+    if (!active || this.tabs.length < 2) return false;
+    const at = this.tabs.indexOf(active);
+    const next = (((at + step) % this.tabs.length) + this.tabs.length) % this.tabs.length;
+    return this.activate(this.tabs[next]!.id);
+  }
+
+  activateEdge(edge: "first" | "last"): boolean {
+    const tab = edge === "first" ? this.tabs[0] : this.tabs[this.tabs.length - 1];
+    return tab ? this.activate(tab.id) : false;
+  }
+
+  activatePrevious(): boolean {
+    if (!this.lastActiveId || this.lastActiveId === this.activeId) return false;
+    return this.activate(this.lastActiveId);
+  }
+
+  duplicateActive(): Tab | null {
+    const active = this.active;
+    if (!active || !this.host.tabSwitchAllowed()) return null;
+    return this.create(active.state.url || active.url, true, active);
   }
 
   close(id: number) {
     const at = this.tabs.findIndex((t) => t.id === id);
-    if (at < 0) return;
+    if (at < 0 || (this.activeId === id && !this.host.tabSwitchAllowed())) return;
+    if (this.lastActiveId === id) this.lastActiveId = 0;
     this.tabs.splice(at, 1);
     if (this.activeId === id) {
       const fallback = this.tabs[Math.min(at, this.tabs.length - 1)];
@@ -336,5 +375,6 @@ export class TabManager {
     this.stopAgentSweep();
     this.tabs = [];
     this.activeId = 0;
+    this.lastActiveId = 0;
   }
 }

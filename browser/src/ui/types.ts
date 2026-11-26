@@ -108,6 +108,11 @@ export interface ImportView {
   failure: { kind: ImportFailure | "unknown"; detail: string } | null;
 }
 
+export interface VimHelpView {
+  seq: number;
+  step: number;
+}
+
 export interface PageMenuView {
   x: number;
   y: number;
@@ -223,6 +228,7 @@ export interface ChromeActions {
   importConfirm(): void;
   importCancel(): void;
   importOpenPrivacySettings(): void;
+  vimHelpClose(): void;
   settings: SettingsActions;
   profileStop(): void;
   record: RecordActions;
@@ -252,6 +258,7 @@ export interface TabView {
   id: number;
   url: string;
   ref: RefObject<WebViewHandle | null>;
+  mountRef: (handle: WebViewHandle | null) => void;
   active: boolean;
   partition: string | null;
   proxy: string | null;
