@@ -35,14 +35,14 @@
           electronVersion = (lib.importJSON ./pixel/packages/pixel/package.json).config.electron;
           # From SHASUMS256.txt of the electron-v<version> release.
           electronHashes = {
-            linux-arm64 = "eb749b1cecf9709b6c3a13be4d6901abeefedb157671be02e5f17a5e40fa4498";
-            linux-x64 = "7cc751b0f9e47889683984235c1704ce2ec2c4327a803c741349fbe033236458";
-            darwin-arm64 = "d24184ebd06ef9e97a22e67053dfba71ddfc7648affa8c419fceb4c3bc88fd4c";
+            linux-arm64 = "058d5ff06aff7c8b9862ea31aef25b06b8996003b2dbc36ded4b2574d23fd5f4";
+            linux-x64 = "cc293e80ef3aab0fc734cd7bb10154fe6a477c28553a5de233bec219fa2e2f98";
+            darwin-arm64 = "f2a9520a1b1622b9b610e11c54a9648c5b1de727a91625ffaea8b8b3c06f0fe0";
           };
 
           electronTypes = pkgs.fetchurl {
             url = "https://github.com/zenbu-labs/terminal-browser/releases/download/electron-v${electronVersion}/electron.d.ts";
-            sha256 = "b94b8332ee7a692488d4460e4e048882e3f93464d6768d785566ab7f50b66504";
+            sha256 = "sha256-YFb10EHTjAXpBd48+n/yu2KVN4dyMtNhtxxFb/lhbk0=";
           };
 
           # The version scripts/release.sh installs; it has no dependencies.
@@ -127,7 +127,7 @@
               inherit (finalAttrs) pname version src;
               pnpm = pkgs.pnpm_10;
               fetcherVersion = 4;
-              hash = "sha256-hrvEZjI515ULFMvqNTpxjUa9a0x0/RwEcWjC2DUYvIw=";
+              hash = "sha256-JNUe7A4K7Jiu9yLq31nnXBGz2yjC0zX6WxWTp+T7OHM=";
             };
 
             nativeBuildInputs = [ pkgs.nodejs_22 pkgs.pnpm_10 pkgs.pnpmConfigHook ];
